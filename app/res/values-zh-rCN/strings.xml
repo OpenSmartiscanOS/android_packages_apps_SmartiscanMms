@@ -11,6 +11,7 @@
     <string name="cancel_send">取消发送</string>
     <string name="channel_failed">发送失败</string>
     <string name="channel_in_call">通话中短信</string>
+    <string name="channel_code">验证码短信</string>
     <string name="channel_new">短信</string>
     <string name="channel_quiet">静默通知</string>
     <string name="chose_time">指定发送时间</string>

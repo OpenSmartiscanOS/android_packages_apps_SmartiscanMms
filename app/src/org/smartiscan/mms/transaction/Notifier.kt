@@ -36,6 +36,8 @@ object Notifier {
     const val CH_IN_CALL = "sms_in_call"
     const val CH_QUIET = "sms_quiet"
     const val CH_FAILED = "sms_failed"
+    /** Verification code messages only: HIGH so A16 shows them heads-up for the A11 20 s stay (user 2026-12-15). */
+    const val CH_CODE = "sms_code"
     const val GROUP = "group_key_mms"
     const val TAG = "mms_new"
     const val ID_NEW = 1
@@ -66,12 +68,13 @@ object Notifier {
         }
         ch(CH_QUIET, R.string.channel_quiet, NotificationManager.IMPORTANCE_LOW) { setSound(null, null) }
         ch(CH_FAILED, R.string.channel_failed, NotificationManager.IMPORTANCE_DEFAULT)
+        ch(CH_CODE, R.string.channel_code, NotificationManager.IMPORTANCE_HIGH) { enableVibration(true); enableLights(true) }
     }
 
     /** S02: all channels follow the switch (importance NONE when off). */
     fun setEnabled(ctx: Context, on: Boolean) {
         val nm = ctx.getSystemService(NotificationManager::class.java)
-        for (id in listOf(CH_NEW, CH_IN_CALL, CH_QUIET, CH_FAILED)) {
+        for (id in listOf(CH_NEW, CH_IN_CALL, CH_QUIET, CH_FAILED, CH_CODE)) {
             nm.deleteNotificationChannel(id)
         }
         Prefs.setBool(ctx, Prefs.NOTIFICATION_ENABLED, on)
@@ -154,7 +157,6 @@ object Notifier {
                 b.addAction(Notification.Action.Builder(Icon.createWithResource(ctx, R.drawable.ic_stat_message), ctx.getString(R.string.copy_verification_code),
                     PendingIntent.getBroadcast(ctx, first.id.toInt(), Intent(CopyCodeReceiver.ACTION, null, ctx, CopyCodeReceiver::class.java)
                         .putExtra(CopyCodeReceiver.EXTRA_ID, first.id).putExtra(CopyCodeReceiver.EXTRA_DATE, first.date), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)).build())
-                extras.putLong("org.smartiscan.extra.HEADS_UP_STAY_MS", 20000L)
             }
             extras.putLong(EXTRA_THREAD, thread); extras.putString(EXTRA_ADDRESS, first.address)
         } else {
@@ -169,6 +171,14 @@ object Notifier {
             } else b.setPublicVersion(publicVersion(ctx, list.size))
             b.setContentIntent(PendingIntent.getActivity(ctx, 3, Intent(Intent.ACTION_MAIN).setType("vnd.android-dir/mms-sms")
                 .setClass(ctx, ConversationListActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP), PendingIntent.FLAG_IMMUTABLE))
+        }
+        // Newest message is a verification code (single or several conversations): A11 keeps it heads-up 20 s;
+        // its own HIGH channel, the other messages stay on the DEFAULT channel (user 2026-12-15)
+        val newest = list[0]
+        val newestParse = if (newest.mms || newest.id <= 0) null else ParseCache.getOrParse(ctx, newest.id, newest.date, newest.address, newest.body)
+        if (!priv && NotificationText.copyableCode(ctx, newestParse) != null) {
+            extras.putLong("org.smartiscan.extra.HEADS_UP_STAY_MS", 20000L)
+            if (!inCall) b.setChannelId(CH_CODE)
         }
         b.addExtras(extras)
         nm.notify(TAG, ID_NEW, b.build())

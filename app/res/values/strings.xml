@@ -11,6 +11,7 @@
     <string name="cancel_send">Cancel sending</string>
     <string name="channel_failed">Send failures</string>
     <string name="channel_in_call">Messages during a call</string>
+    <string name="channel_code">Verification codes</string>
     <string name="channel_new">Messages</string>
     <string name="channel_quiet">Quiet updates</string>
     <string name="chose_time">Choose a time to send</string>
