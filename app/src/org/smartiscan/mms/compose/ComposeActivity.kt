@@ -42,7 +42,16 @@ import org.smartiscan.contacts.common.cpxF
 import org.smartiscan.contacts.common.setDesignPx
 import org.smartiscan.mms.MmsApp
 import org.smartiscan.mms.R
+import org.smartiscan.mms.card.CardActions
+import org.smartiscan.mms.card.Parsed
 import org.smartiscan.mms.data.Blocklist
+import org.smartiscan.mms.data.Flags
+import org.smartiscan.mms.intercept.InterceptDb
+import org.smartiscan.mms.intercept.InterceptDecider
+import org.smartiscan.mms.parse.CardAction
+import org.smartiscan.mms.parse.CodeClipboard
+import org.smartiscan.mms.parse.ParseCache
+import org.smartiscan.ui.app.AlertDialog
 import org.smartiscan.mms.data.Fmt
 import org.smartiscan.mms.data.Kind
 import org.smartiscan.mms.data.Messages
@@ -513,6 +522,65 @@ class ComposeActivity : Activity(), BubbleRow.Host, PlusPanel.Host {
     }
 
     private fun key(m: Msg) = "${m.kind}:${if (m.windowId != 0L) m.windowId else m.id}"
+
+    // ---- card messages, verification codes, intercept button (spec B) ----
+
+    private val parsedMap = HashMap<Long, Parsed?>()
+    private val parseRequested = HashSet<Long>()
+    private val refreshParsed = Runnable { adapter.notifyDataSetChanged() }
+
+    override fun parsed(m: Msg): Parsed? {
+        if (m.kind != Kind.SMS || m.outgoing || m.id <= 0) return null
+        if (parsedMap.containsKey(m.id)) return parsedMap[m.id]
+        if (parseRequested.add(m.id)) io.execute { loadParsed(m) }
+        return null
+    }
+
+    /** Cached parse or a new one (also for old messages, D16), card mode of this message, intercept offer; then one refresh. */
+    private fun loadParsed(m: Msg) {
+        var p: Parsed? = null
+        try {
+            val r = ParseCache.getOrParse(this, m.id, m.date, m.address.orEmpty(), m.body.orEmpty())
+            if (r != null) {
+                val card = r.card
+                val cardMode = when (ParseCache.mode(this, m.id, m.date)) { 2 -> true; 1 -> false; else -> card != null && card.conf >= Parsed.DEFAULT_CARD_CONF }
+                val td = r.td
+                val addr = m.address.orEmpty()
+                val offer = td != null && td.conf >= 75 && !Flags.tdIntercept(this) && !InterceptDb.get(this).tdBlackContains(InterceptDb.norm(addr)) && !InterceptDecider.inContacts(this, addr)
+                p = Parsed(r, cardMode, ParseCache.calendarAdded(this, m.id, m.date), offer)
+            }
+        } catch (e: Exception) { }
+        runOnUiThread { parsedMap[m.id] = p; Ui.main.removeCallbacks(refreshParsed); Ui.main.postDelayed(refreshParsed, 40) }
+    }
+
+    override fun setCardMode(m: Msg, card: Boolean) {
+        parsedMap[m.id]?.cardMode = card
+        io.execute { ParseCache.setMode(this, m.id, m.date, if (card) 2 else 1) }
+        adapter.notifyDataSetChanged()
+    }
+
+    override fun cardEnabled(a: CardAction) = CardActions.enabled(this, a)
+
+    override fun cardAction(m: Msg, a: CardAction) {
+        val p = parsedMap[m.id] ?: return
+        CardActions.run(this, CardActions.Env(m.id, m.date, m.body.orEmpty(), p.result), a)
+        if (a.id == "calendar") { p.calendarAdded = true; Ui.main.postDelayed({ adapter.notifyDataSetChanged() }, 300) }
+    }
+
+    override fun copyCode(m: Msg) {
+        val c = parsedMap[m.id]?.code ?: return
+        CodeClipboard.copy(this, c.label, c.value)
+    }
+
+    override fun tdBlock(m: Msg) {
+        val p = parsedMap[m.id] ?: return
+        val cmd = p.result.td?.cmd.orEmpty()
+        AlertDialog.Builder(this).setTitle(R.string.td_block).setMessage(getString(R.string.td_block_text, cmd, cmd, cmd, cmd))
+            .setNegativeButton(R.string.no, null)
+            .setPositiveButton(R.string.confirm) { _, _ ->
+                io.execute { val ok = InterceptDb.get(this).tdBlackAdd(m.address.orEmpty()); runOnUiThread { if (ok) { p.tdDone = true; adapter.notifyDataSetChanged() } else Ui.toast(this, R.string.kw_limit) } }
+            }.show()
+    }
 
     // BubbleRow.Host
     override fun selecting() = selecting

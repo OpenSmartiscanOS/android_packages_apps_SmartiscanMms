@@ -26,6 +26,9 @@ import org.smartiscan.mms.data.Names
 import org.smartiscan.mms.data.Prefs
 import org.smartiscan.mms.data.Repo
 import org.smartiscan.mms.list.ConversationListActivity
+import org.smartiscan.mms.parse.CopyCodeReceiver
+import org.smartiscan.mms.parse.NotificationText
+import org.smartiscan.mms.parse.ParseCache
 
 /** New message and failure notifications (spec-a 9.1). The card style belongs to SystemUI. */
 object Notifier {
@@ -78,14 +81,14 @@ object Notifier {
     private fun privacy(ctx: Context): Boolean =
         Prefs.int(ctx, Prefs.NOTIFICATION_DETAIL, 0) == 1 && ctx.getSystemService(KeyguardManager::class.java).isDeviceSecure
 
-    private class Unread(val thread: Long, val address: String, val body: String, val date: Long, val mms: Boolean)
+    private class Unread(val thread: Long, val address: String, val body: String, val date: Long, val mms: Boolean, val id: Long = 0)
 
     private fun unread(ctx: Context): List<Unread> {
         val out = ArrayList<Unread>()
         try {
-            ctx.contentResolver.query(Telephony.Sms.Inbox.CONTENT_URI, arrayOf("thread_id", "address", "body", "date"),
+            ctx.contentResolver.query(Telephony.Sms.Inbox.CONTENT_URI, arrayOf("thread_id", "address", "body", "date", "_id"),
                 "read=0", null, "date DESC LIMIT 50")?.use {
-                while (it.moveToNext()) out += Unread(it.getLong(0), it.getString(1) ?: "", it.getString(2) ?: "", it.getLong(3), false)
+                while (it.moveToNext()) out += Unread(it.getLong(0), it.getString(1) ?: "", it.getString(2) ?: "", it.getLong(3), false, it.getLong(4))
             }
             ctx.contentResolver.query(Telephony.Mms.Inbox.CONTENT_URI, arrayOf("_id", "thread_id", "date", "m_type"),
                 "read=0 AND m_type IN (130,132)", null, "date DESC LIMIT 20")?.use {
@@ -102,7 +105,13 @@ object Notifier {
     }
 
     /** Rebuilds the one new-message notification from the unread rows (A11 MessagingNotification.updateNotification). */
-    fun update(ctx: Context, verificationCode: Boolean = false) {
+    /** Notification text of one unread message: code in bold, salary hidden (spec B 6.2, 7), parsed on a worker thread. */
+    private fun shown(ctx: Context, u: Unread): CharSequence {
+        val r = if (u.mms || u.id <= 0) null else ParseCache.getOrParse(ctx, u.id, u.date, u.address, u.body)
+        return NotificationText.build(ctx, u.body, r).text
+    }
+
+    fun update(ctx: Context) {
         val nm = ctx.getSystemService(NotificationManager::class.java)
         val list = unread(ctx)
         if (list.isEmpty()) { nm.cancel(TAG, ID_NEW); return }
@@ -120,14 +129,14 @@ object Notifier {
             val first = list[0]
             val name = Names.displayName(ctx, first.address)
             val info = Names.lookup(ctx, first.address)
-            val lines = list.map { it.body }
-            val shown = TextRecognizer.maskForNotification(ctx, first.body)
+            val firstParse = if (first.mms || first.id <= 0) null else ParseCache.getOrParse(ctx, first.id, first.date, first.address, first.body)
+            val shown = NotificationText.build(ctx, first.body, firstParse).text
             b.setContentTitle(if (priv) ctx.getString(R.string.notif_privacy_title) else name)
             b.setContentText(if (priv) countText(ctx, list.size) else shown)
             b.setTicker(if (priv) ctx.getString(R.string.notif_privacy_ticker) else shown)
             if (!priv) {
                 b.setLargeIcon(avatar(ctx, info.name, info.photoUri))
-                if (list.size > 1) b.setStyle(Notification.BigTextStyle().bigText(lines.joinToString("\n") { TextRecognizer.maskForNotification(ctx, it) })
+                if (list.size > 1) b.setStyle(Notification.BigTextStyle().bigText(android.text.SpannableStringBuilder().also { sb -> list.forEachIndexed { i, u -> if (i > 0) sb.append("\n"); sb.append(shown(ctx, u)) } })
                     .setSummaryText(ctx.getString(R.string.new_messages_count, list.size)))
                 else b.setStyle(Notification.BigTextStyle().bigText(shown))
             } else b.setPublicVersion(publicVersion(ctx, list.size))
@@ -140,6 +149,13 @@ object Notifier {
                 PendingIntent.getBroadcast(ctx, thread.toInt() + 1, Intent(ACTION_MARK_READ, null, ctx, NotificationActionReceiver::class.java)
                     .putExtra(EXTRA_THREAD, thread), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)).build()
             b.addAction(reply).addAction(mark)
+            val code = NotificationText.copyableCode(ctx, firstParse)
+            if (code != null && !priv) {
+                b.addAction(Notification.Action.Builder(Icon.createWithResource(ctx, R.drawable.ic_stat_message), ctx.getString(R.string.copy_verification_code),
+                    PendingIntent.getBroadcast(ctx, first.id.toInt(), Intent(CopyCodeReceiver.ACTION, null, ctx, CopyCodeReceiver::class.java)
+                        .putExtra(CopyCodeReceiver.EXTRA_ID, first.id).putExtra(CopyCodeReceiver.EXTRA_DATE, first.date), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)).build())
+                extras.putLong("org.smartiscan.extra.HEADS_UP_STAY_MS", 20000L)
+            }
             extras.putLong(EXTRA_THREAD, thread); extras.putString(EXTRA_ADDRESS, first.address)
         } else {
             val title = ctx.getString(R.string.new_messages_count, list.size)
@@ -148,13 +164,12 @@ object Notifier {
             b.setTicker(if (priv) ctx.getString(R.string.notif_privacy_ticker) else title)
             if (!priv) {
                 val st = Notification.InboxStyle().setSummaryText(title)
-                for (u in list.take(MAX_LINES)) st.addLine(Names.displayName(ctx, u.address) + " " + TextRecognizer.maskForNotification(ctx, u.body))
+                for (u in list.take(MAX_LINES)) st.addLine(android.text.SpannableStringBuilder(Names.displayName(ctx, u.address) + " ").append(shown(ctx, u)))
                 b.setStyle(st)
             } else b.setPublicVersion(publicVersion(ctx, list.size))
             b.setContentIntent(PendingIntent.getActivity(ctx, 3, Intent(Intent.ACTION_MAIN).setType("vnd.android-dir/mms-sms")
                 .setClass(ctx, ConversationListActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP), PendingIntent.FLAG_IMMUTABLE))
         }
-        if (verificationCode) extras.putLong("org.smartiscan.extra.HEADS_UP_STAY_MS", 20000L)
         b.addExtras(extras)
         nm.notify(TAG, ID_NEW, b.build())
     }
@@ -210,17 +225,4 @@ object Notifier {
         }
         return out
     }
-}
-
-/** Mount point of the recognition rules (spec-b: card messages, verification codes, salary, links). */
-object TextRecognizer {
-    /** Spans of a message text; the rules are written in spec B, the default is the plain Linkify set. */
-    class Hit(val start: Int, val end: Int, val kind: Int, val value: String)
-
-    fun parse(body: String): List<Hit> = emptyList()
-
-    /** Notification text, salary amounts hidden when S08 is on and the rule matches (rule in spec B: none yet). */
-    fun maskForNotification(ctx: Context, body: String): String = body.take(500)
-
-    fun isVerificationCode(body: String): Boolean = false
 }

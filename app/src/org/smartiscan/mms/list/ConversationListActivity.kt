@@ -44,6 +44,7 @@ import org.smartiscan.mms.ui.Ui
 import org.smartiscan.mms.ui.mmsDrawable
 import org.smartiscan.mms.ui.round
 import org.smartiscan.ui.app.MenuDialog
+import org.smartiscan.mms.spam.SpamListActivity
 import org.smartiscan.ui.widget.TitleBar
 import java.util.concurrent.Executors
 
@@ -64,6 +65,8 @@ class ConversationListActivity : Activity() {
     private lateinit var searchBar: FrameLayout
     private lateinit var searchEdit: EditText
     private lateinit var footer: TextView
+    private lateinit var spamHead: FrameLayout
+    private lateinit var spamRow: View
     private val io = Executors.newSingleThreadExecutor()
 
     private var all: List<ConvRow> = lastRows
@@ -115,9 +118,12 @@ class ConversationListActivity : Activity() {
         }
         footer = Ui.text(this, null, 50f, 0x4D000000.toInt()).apply { gravity = Gravity.CENTER; layoutParams = android.widget.AbsListView.LayoutParams(-1, cpx(150f)) }
         list.addFooterView(footer, null, false)
+        // "Blocked messages" row above the conversations, only while the intercept box holds something (spec B 8.5.1, D11)
+        spamHead = buildSpamHeader()
+        list.addHeaderView(spamHead, null, true)
         list.adapter = adapter
-        list.setOnItemClickListener { _, v, pos, _ -> onRowClick(pos) }
-        list.setOnItemLongClickListener { _, v, pos, _ -> onRowLong(v, pos); true }
+        list.setOnItemClickListener { _, v, pos, _ -> if (pos == 0) { if (!editing && !searching) startActivity(Intent(this, SpamListActivity::class.java)) } else onRowClick(pos - 1) }
+        list.setOnItemLongClickListener { _, v, pos, _ -> if (pos > 0) onRowLong(v, pos - 1); true }
         frame.addView(list, FrameLayout.LayoutParams(-1, -1))
         empty = buildEmpty()
         frame.addView(empty, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER).apply { bottomMargin = cpx(150f) })
@@ -229,7 +235,32 @@ class ConversationListActivity : Activity() {
         pop?.dismiss()
     }
 
+    private fun buildSpamHeader(): FrameLayout {
+        val h = FrameLayout(this)
+        val row = FrameLayout(this).apply { setBackgroundColor(Color.WHITE); isClickable = false; visibility = View.GONE }
+        val icon = Ui.glyph(this, "spam.avatar", CGlyph.Kind.CANCEL, 0xFFD44D44.toInt(), 22f)
+        row.addView(icon, FrameLayout.LayoutParams(cpx(95f), cpx(95f), Gravity.START or Gravity.CENTER_VERTICAL).apply { leftMargin = cpx(25f) })
+        row.addView(Ui.text(this, getString(R.string.spam_title), 40f, MC.NAME).apply { setSingleLine() },
+            FrameLayout.LayoutParams(-2, -2, Gravity.CENTER_VERTICAL).apply { leftMargin = cpx(190f); rightMargin = cpx(20f) })
+        row.addView(Ui.glyph(this, "conv.arrow", CGlyph.Kind.CHEVRON, 0xFFB2B2B2.toInt()), FrameLayout.LayoutParams(cpx(15f), cpx(25f), Gravity.END or Gravity.CENTER_VERTICAL).apply { rightMargin = cpx(30f) })
+        row.addView(View(this).apply { setBackgroundColor(0xFFEAEAEA.toInt()) }, FrameLayout.LayoutParams(-1, 1, Gravity.BOTTOM).apply { leftMargin = cpx(150f) })
+        h.addView(row, FrameLayout.LayoutParams(-1, cpx(150f)))
+        spamRow = row
+        return h
+    }
+
+    private fun updateSpamHeader() {
+        io.execute {
+            val n = try { org.smartiscan.mms.intercept.InterceptDb.get(this).blockedCount() } catch (e: Exception) { 0 }
+            runOnUiThread {
+                spamRow.visibility = if (n > 0 && !searching) View.VISIBLE else View.GONE
+                spamRow.alpha = if (editing) 0.3f else 1f
+            }
+        }
+    }
+
     private fun load() {
+        updateSpamHeader()
         val g = ++gen
         io.execute {
             val rows = try { Repo.loadConversations(this) } catch (e: Exception) { return@execute }
@@ -239,6 +270,7 @@ class ConversationListActivity : Activity() {
 
     private fun refresh() {
         val rows = visible
+        if (::spamRow.isInitialized) { spamRow.alpha = if (editing) 0.3f else 1f; if (searching) spamRow.visibility = View.GONE else updateSpamHeader() }
         empty.visibility = if (rows.isEmpty() && !searching) View.VISIBLE else View.GONE
         footer.text = if (rows.isEmpty() || searching) "" else getString(R.string.conversation_count, rows.size)
         footer.visibility = if (rows.isEmpty() || searching) View.GONE else View.VISIBLE

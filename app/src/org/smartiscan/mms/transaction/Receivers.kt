@@ -19,6 +19,9 @@ import org.smartiscan.mms.data.Names
 import org.smartiscan.mms.data.Prefs
 import org.smartiscan.mms.data.Repo
 import org.smartiscan.mms.popup.ClassZeroActivity
+import org.smartiscan.mms.parse.CodeBroadcast
+import org.smartiscan.mms.parse.NotificationText
+import org.smartiscan.mms.parse.ParseCache
 import org.smartiscan.mms.popup.PopupCoordinator
 
 private const val TAG = "SmtMms"
@@ -62,9 +65,15 @@ class SmsDeliverReceiver : BroadcastReceiver() {
             if (uri != null && Prefs.int(context, Prefs.STORE_LOCATION, 0) == 1) {
                 try { context.contentResolver.insert(Uri.parse("content://sms/icc"), values) } catch (e: Exception) { }
             }
-            Notifier.update(context, TextRecognizer.isVerificationCode(body))
+            // recognise once on the receive path (spec B 6.1); the result is cached by sms _id
+            val smsId = uri?.lastPathSegment?.toLongOrNull() ?: 0L
+            val date = values.getAsLong(Telephony.Sms.DATE)
+            val parse = if (smsId > 0) ParseCache.parse(context, smsId, date, address, body) else null
+            CodeBroadcast.send(context, address, parse)
+            Notifier.update(context)
             val thread = values.getAsLong(Telephony.Sms.THREAD_ID) ?: 0L
-            PopupCoordinator.onNewMessage(context, thread, address, body)
+            val shown = NotificationText.build(context, body, parse)
+            PopupCoordinator.onNewMessage(context, thread, address, shown.text.toString(), NotificationText.copyableCode(context, parse)?.let { smsId to date })
         }
     }
 }

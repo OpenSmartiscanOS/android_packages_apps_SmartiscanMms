@@ -29,6 +29,12 @@ import org.smartiscan.mms.data.Fmt
 import org.smartiscan.mms.data.Kind
 import org.smartiscan.mms.data.Msg
 import org.smartiscan.mms.data.Part
+import org.smartiscan.mms.card.CardActions
+import org.smartiscan.mms.card.CardBar
+import org.smartiscan.mms.card.CardView
+import org.smartiscan.mms.card.Parsed
+import org.smartiscan.mms.parse.CardAction
+import org.smartiscan.mms.parse.NotificationText
 import org.smartiscan.mms.ui.MC
 import org.smartiscan.mms.ui.Ui
 import org.smartiscan.mms.ui.mmsDrawable
@@ -80,6 +86,19 @@ class BubbleRow(ctx: Context, private val host: Host) : LinearLayout(ctx) {
         fun selected(m: Msg): Boolean
         fun downloading(m: Msg): Boolean
         fun delivery(m: Msg): Boolean
+        /** Recognition result of a received SMS (null: none yet / not an SMS); loads in the background. */
+        fun parsed(m: Msg): Parsed?
+        fun setCardMode(m: Msg, card: Boolean)
+        fun cardAction(m: Msg, a: CardAction)
+        fun copyCode(m: Msg)
+        fun tdBlock(m: Msg)
+        fun cardEnabled(a: CardAction): Boolean
+    }
+
+    /** Holds the bubble or the card, the button strip and the hint line; touches are blocked in edit mode. */
+    private class Holder(ctx: Context) : LinearLayout(ctx) {
+        var block = false
+        override fun onInterceptTouchEvent(ev: android.view.MotionEvent) = block
     }
 
     private val stamp = Ui.text(ctx, null, 26.25f, MC.GREY, true).apply { gravity = Gravity.CENTER }
@@ -88,6 +107,12 @@ class BubbleRow(ctx: Context, private val host: Host) : LinearLayout(ctx) {
     private val avatarR = org.smartiscan.mms.ui.SmallAvatar(ctx, 100f)
     private val bubble = LinearLayout(ctx).apply { orientation = VERTICAL }
     private val row = LinearLayout(ctx).apply { orientation = HORIZONTAL }
+    private val holder = Holder(ctx).apply { orientation = VERTICAL }
+    private val toCard = ImageView(ctx).apply { scaleType = ImageView.ScaleType.FIT_CENTER; contentDescription = ctx.getString(R.string.card_to_card) }
+    private val bar = CardBar(ctx)
+    private val tip = Ui.text(ctx, null, 33.75f, 0x66000000).apply { visibility = View.GONE }
+    private var fadeIn = false
+    private var switching = false
     private val retryBtn = Ui.text(ctx, null, 36f, MC.NAME).apply {
         gravity = Gravity.CENTER; background = round(Color.WHITE, ctx.cpxF(30f), ctx.cpx(2f), 0xFFD0D0D0.toInt()); isClickable = true
         setPadding(ctx.cpx(36f), ctx.cpx(14f), ctx.cpx(36f), ctx.cpx(14f))
@@ -136,16 +161,41 @@ class BubbleRow(ctx: Context, private val host: Host) : LinearLayout(ctx) {
         (av.parent as? ViewGroup)?.removeView(av)
         av.bind(if (out) null else name, if (out) null else photo)
         (bubble.parent as? ViewGroup)?.removeView(bubble)
+        (holder.parent as? ViewGroup)?.removeView(holder)
+        (toCard.parent as? ViewGroup)?.removeView(toCard)
+        holder.removeAllViews(); (bar.parent as? ViewGroup)?.removeView(bar); (tip.parent as? ViewGroup)?.removeView(tip)
         bubble.removeAllViews()
-        fillBubble(m, out)
+        val ps = if (m.kind == Kind.SMS && !out) host.parsed(m) else null
+        fillBubble(m, out, ps)
         val bd = BubbleDrawable(c, out)
         bubble.background = if (out) c.mmsDrawable("bubble.send") ?: bd else c.mmsDrawable("bubble.recv") ?: bd
         val pad = Rect(); bd.pad(pad)
         if (bubble.background === bd) bubble.setPadding(pad.left, pad.top, pad.right, pad.bottom)
+        holder.block = sel
+        val cardShown = ps != null && ps.cardMode && ps.hasCard(c)
+        if (cardShown) holder.addView(buildCard(m, ps!!), LayoutParams(c.cpx(750f), -2))
+        else {
+            holder.addView(bubble)
+            if (ps != null) fillBar(m, ps)
+        }
         val lp = LayoutParams(-2, -2).apply { topMargin = c.cpx(6f) }
         if (sel && out) { row.gravity = Gravity.START; row.addView(View(c), LayoutParams(0, 1, 1f)) }
-        if (out) { row.addView(bubble, lp.also { it.rightMargin = c.cpx(10f) }); row.addView(av, LayoutParams(c.cpx(100f), c.cpx(100f)).apply { topMargin = c.cpx(8f) }) }
-        else { row.addView(av, LayoutParams(c.cpx(100f), c.cpx(100f)).apply { topMargin = c.cpx(8f); rightMargin = c.cpx(10f) }); row.addView(bubble, lp) }
+        if (out) { row.addView(holder, lp.also { it.rightMargin = c.cpx(10f) }); row.addView(av, LayoutParams(c.cpx(100f), c.cpx(100f)).apply { topMargin = c.cpx(8f) }) }
+        else {
+            row.addView(av, LayoutParams(c.cpx(100f), c.cpx(100f)).apply { topMargin = c.cpx(8f); rightMargin = c.cpx(10f) })
+            row.addView(holder, lp)
+            // text mode of a message with a card: the small icon that switches to the card (A11 change_to_xy_richbubble)
+            if (ps != null && ps.hasCard(c) && !ps.cardMode && !sel) {
+                toCard.setImageDrawable(c.mmsDrawable("card.to_card") ?: ToCardDrawable(c))
+                toCard.setOnClickListener { switchTo(m, true) }
+                row.addView(toCard, LayoutParams(c.cpx(92.5f), c.cpx(60f)).apply { topMargin = c.cpx(37.5f); leftMargin = c.cpx(8f) })
+            }
+        }
+        if (fadeIn) {
+            fadeIn = false
+            holder.alpha = 0f
+            holder.animate().alpha(1f).setStartDelay(0).setDuration(300).setInterpolator(android.view.animation.DecelerateInterpolator(1.5f)).start()
+        } else { holder.animate().cancel(); holder.alpha = 1f }
         bubble.alpha = if (m.kind == Kind.WINDOW || m.kind == Kind.CANCELED) 0.7f else 1f
 
         // retry
@@ -167,9 +217,20 @@ class BubbleRow(ctx: Context, private val host: Host) : LinearLayout(ctx) {
         isClickable = host.selecting()
     }
 
-    private fun tv(text: CharSequence, out: Boolean): TextView = Ui.text(context, text, 37.5f, if (out) MC.SEND_TEXT else MC.RECV_TEXT).apply {
+    private fun tv(text: CharSequence, out: Boolean, m: Msg? = null, ps: Parsed? = null): TextView = Ui.text(context, text, 37.5f, if (out) MC.SEND_TEXT else MC.RECV_TEXT).apply {
         setLineSpacing(0f, 1.2f); maxWidth = clip()
         autoLinkMask = 0
+        // the verification code is highlighted like a link and copies on tap (spec B 6.3)
+        val code = if (ps != null && m != null) ps.code else null
+        if (code != null && org.smartiscan.mms.data.Flags.code(context) && code.conf >= Parsed.MIN_CODE_HIGHLIGHT && code.start >= 0 && code.end <= text.length && code.start < code.end && !host.selecting()) {
+            val ss = android.text.SpannableString(text)
+            ss.setSpan(object : android.text.style.ClickableSpan() {
+                override fun onClick(w: View) { host.copyCode(m!!) }
+                override fun updateDrawState(ds: android.text.TextPaint) { ds.color = MC.DATE; ds.isUnderlineText = true }
+            }, code.start, code.end, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            this.text = ss
+            movementMethod = android.text.method.LinkMovementMethod.getInstance()
+        }
         Linkify.addLinks(this, Linkify.WEB_URLS or Linkify.EMAIL_ADDRESSES or Linkify.PHONE_NUMBERS)
         setLinkTextColor(MC.DATE)
         if (host.selecting()) { movementMethod = null; isClickable = false; isLongClickable = false }
@@ -182,10 +243,63 @@ class BubbleRow(ctx: Context, private val host: Host) : LinearLayout(ctx) {
         Ui.main.postDelayed({ bubble.alpha = 1f }, 250)
     }
 
-    private fun fillBubble(m: Msg, out: Boolean) {
+    /** Card <-> text: the shown view fades out in 200 ms, the other one fades in 300 ms (A11 C2222a; the height animation is not done). */
+    private fun switchTo(m: Msg, card: Boolean) {
+        if (switching) return
+        switching = true
+        holder.animate().alpha(0f).setDuration(200).setInterpolator(android.view.animation.DecelerateInterpolator(1.5f)).withEndAction {
+            switching = false; fadeIn = true; host.setCardMode(m, card)
+        }.start()
+    }
+
+    private fun buildCard(m: Msg, ps: Parsed): View {
+        val c = context
+        val cv = CardView(c, ps.result, ps.result.card!!, m.body.orEmpty(), object : CardView.Host {
+            override fun toText() { switchTo(m, false) }
+            override fun act(a: CardAction) { host.cardAction(m, a) }
+            override fun copyCode() { host.copyCode(m) }
+            override fun enabled(a: CardAction) = host.cardEnabled(a)
+            override fun calendarAdded() = ps.calendarAdded
+        })
+        return cv
+    }
+
+    /** The button strip under the text bubble (spec B 3.5): calendar, copy code or intercept, first card action; and the hint line. */
+    private fun fillBar(m: Msg, ps: Parsed) {
+        val c = context
+        val rows = ArrayList<CardBar.Row>()
+        val card = if (ps.hasCard(c)) ps.result.card else null
+        val usable = card?.let { CardActions.usable(c, it.actions) }.orEmpty()
+        usable.firstOrNull { it.id == "calendar" }?.let { a ->
+            val added = ps.calendarAdded
+            rows += CardBar.Row(c.getString(if (added) R.string.card_calendar_added else R.string.card_calendar), "calendar", !added && host.cardEnabled(a)) { host.cardAction(m, a) }
+        }
+        if (NotificationText.copyableCode(c, ps.result) != null) rows += CardBar.Row(c.getString(R.string.copy_verification_code), "copy", true) { v ->
+            host.copyCode(m); v.text = c.getString(R.string.card_copied); v.postDelayed({ v.text = c.getString(R.string.copy_verification_code) }, 1500)
+        } else if (ps.tdOffer && !ps.tdDone) rows += CardBar.Row(c.getString(R.string.td_block), null, true) { host.tdBlock(m) }
+        usable.firstOrNull { it.id != "calendar" && !(card?.type == "verification" && it.id == "copy") }?.let { a ->
+            rows += CardBar.Row(a.label, CardBar.iconFor(a, card?.type.orEmpty()), host.cardEnabled(a)) { v ->
+                host.cardAction(m, a)
+                if (a.id == "copy") { v.text = c.getString(R.string.card_copied); v.postDelayed({ v.text = a.label }, 1500) }
+            }
+        }
+        bar.set(rows)
+        if (rows.isNotEmpty()) holder.addView(bar, LayoutParams(-2, -2).apply { topMargin = c.cpx(10f); leftMargin = c.cpx(25f) })
+        val tipText = when {
+            ps.tdDone -> c.getString(R.string.td_block_ok)
+            card?.warn == "fraud_flight" -> c.getString(R.string.warn_fraud_flight)
+            card?.warn == "suspicious_flight" -> c.getString(R.string.warn_suspicious_flight)
+            ps.result.spans.any { it.kind == "url" && it.warn } -> c.getString(R.string.warn_url)
+            else -> null
+        }
+        if (tipText != null) { tip.text = tipText; tip.visibility = View.VISIBLE; holder.addView(tip, LayoutParams(-2, -2).apply { topMargin = c.cpx(12f); leftMargin = c.cpx(25f) }) }
+        else tip.visibility = View.GONE
+    }
+
+    private fun fillBubble(m: Msg, out: Boolean, ps: Parsed? = null) {
         val c = context
         if (m.kind != Kind.MMS) {
-            val t = tv(m.body.orEmpty().ifEmpty { " " }, out)
+            val t = tv(m.body.orEmpty().ifEmpty { " " }, out, m, ps)
             if (m.kind == Kind.SCHEDULED || m.kind == Kind.WINDOW || m.kind == Kind.CANCELED) { t.movementMethod = null; t.isClickable = false; t.isLongClickable = false }
             bubble.addView(t)
             if (m.groupId > 0) {
@@ -259,6 +373,23 @@ class FailedMark(private val color: Int) : Drawable() {
         p.color = Color.WHITE
         c.drawRoundRect(RectF(b.exactCenterX() - r * .12f, b.top + r * .45f, b.exactCenterX() + r * .12f, b.top + r * 1.15f), r * .1f, r * .1f, p)
         c.drawCircle(b.exactCenterX(), b.top + r * 1.45f, r * .13f, p)
+    }
+    override fun setAlpha(a: Int) {}
+    override fun setColorFilter(f: ColorFilter?) {}
+    @Suppress("OVERRIDE_DEPRECATION") override fun getOpacity() = PixelFormat.TRANSLUCENT
+}
+
+/** Fallback of the "switch to card" icon (A11 change_to_xy_richbubble): a small card outline. */
+class ToCardDrawable(private val ctx: Context) : Drawable() {
+    private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+    override fun draw(c: Canvas) {
+        val b = bounds
+        val r = RectF(b.exactCenterX() - ctx.cpxF(20f), b.exactCenterY() - ctx.cpxF(15f), b.exactCenterX() + ctx.cpxF(20f), b.exactCenterY() + ctx.cpxF(15f))
+        p.style = Paint.Style.STROKE; p.strokeWidth = ctx.cpxF(2.5f); p.color = 0xFF8A8A8A.toInt()
+        c.drawRoundRect(r, ctx.cpxF(6f), ctx.cpxF(6f), p)
+        p.style = Paint.Style.FILL
+        c.drawRect(r.left + ctx.cpxF(7f), r.top + ctx.cpxF(8f), r.right - ctx.cpxF(7f), r.top + ctx.cpxF(11f), p)
+        c.drawRect(r.left + ctx.cpxF(7f), r.top + ctx.cpxF(16f), r.centerX(), r.top + ctx.cpxF(19f), p)
     }
     override fun setAlpha(a: Int) {}
     override fun setColorFilter(f: ColorFilter?) {}

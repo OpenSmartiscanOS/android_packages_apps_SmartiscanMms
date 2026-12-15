@@ -16,9 +16,20 @@ object SmsParse {
     /** Filter service path: only `td`, `code` and `card.type`. */
     const val FLAG_FILTER = 2
 
-    init {
-        System.loadLibrary("smartiscan_smsparse_jni")
+    /** False when the library could not be loaded: every caller then behaves as "nothing recognised" (no crash). */
+    @JvmField
+    val loaded: Boolean = try {
+        System.loadLibrary("smartiscan_smsparse_jni"); true
+    } catch (e: Throwable) {
+        android.util.Log.w("SmtMms", "smartiscan_smsparse_jni not loaded: " + e.message); false
     }
+
+    /** [nativeVersion] or 0 without the library. */
+    fun version(): Int = if (loaded) try { nativeVersion() } catch (e: Throwable) { 0 } else 0
+
+    fun matchKeyword(body: String): String? = if (loaded) try { nativeMatchKeyword(limit(body, MAX_BODY_CHARS)) } catch (e: Throwable) { null } else null
+
+    fun setKeywords(list: Array<String>): Int = if (loaded) try { nativeSetKeywords(list) } catch (e: Throwable) { 0 } else 0
 
     /** Returns the result JSON, or "" on error (treat as "nothing recognised"). */
     @JvmStatic

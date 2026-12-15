@@ -19,6 +19,7 @@ import org.smartiscan.contacts.common.cpx
 import org.smartiscan.contacts.common.cpxF
 import org.smartiscan.contacts.common.setDesignPx
 import org.smartiscan.mms.R
+import org.smartiscan.mms.data.Flags
 import org.smartiscan.mms.data.Prefs
 import org.smartiscan.mms.transaction.Notifier
 import org.smartiscan.mms.transaction.SendCoordinator
@@ -149,13 +150,12 @@ class SettingsActivity : PageActivity() {
         // S07 (entry row, the page is spec B)
         cc.newCard()
         intercept = cc.row(SettingRow(this).apply { title.text = getString(R.string.set_td_intercept) }) {
-            val i = Intent("org.smartiscan.mms.action.TD_SETTINGS").setPackage(packageName)
-            if (i.resolveActivity(packageManager) != null) startActivity(i) else Ui.toast(this, R.string.not_available_yet)
+            startActivity(Intent(this, org.smartiscan.mms.spam.TdSettingsActivity::class.java))
         }
         cc.note(getString(R.string.set_td_note)); cc.end()
         // S08
         cc.newCard()
-        cc.row(SettingRow(this).apply { title.text = getString(R.string.set_hide_salary) }.asSwitch(Prefs.bool(this, Prefs.HIDE_SALARY, true)) { Prefs.setBool(this, Prefs.HIDE_SALARY, it) })
+        cc.row(SettingRow(this).apply { title.text = getString(R.string.set_hide_salary) }.asSwitch(Flags.hideSalary(this)) { if (!Flags.set(this, Flags.HIDE_SALARY, it)) Ui.toast(this, R.string.set_failed) })
         cc.note(getString(R.string.set_hide_salary_note)); cc.end()
         // S09
         cc.newCard()
@@ -169,7 +169,7 @@ class SettingsActivity : PageActivity() {
     private fun refreshValues() {
         detailRow.value.text = getString(if (Prefs.int(this, Prefs.NOTIFICATION_DETAIL, 0) == 1) R.string.notify_detail_unlock else R.string.notify_detail_always)
         popupRow.value.text = getString(when (Prefs.popupMode(this)) { 0 -> R.string.popup_off; 2 -> R.string.popup_lock_only; else -> R.string.popup_on })
-        intercept.value.text = getString(if (Prefs.bool(this, Prefs.TD_INTERCEPT, false)) R.string.opened else R.string.closed)
+        intercept.value.text = getString(if (Flags.tdIntercept(this)) R.string.opened else R.string.closed)
     }
 
     private fun smsc() {

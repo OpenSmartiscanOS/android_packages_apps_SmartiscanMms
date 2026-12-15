@@ -35,7 +35,7 @@ import org.smartiscan.mms.ui.round
 object PopupCoordinator {
     private var waiting = false
 
-    fun onNewMessage(ctx: Context, thread: Long, address: String, body: String) {
+    fun onNewMessage(ctx: Context, thread: Long, address: String, body: String, code: Pair<Long, Long>? = null) {
         val mode = Prefs.popupMode(ctx)
         if (mode == 0) return
         if (Settings.Global.getInt(ctx.contentResolver, Settings.Global.DEVICE_PROVISIONED, 0) == 0) return
@@ -43,12 +43,12 @@ object PopupCoordinator {
         val km = ctx.getSystemService(KeyguardManager::class.java)
         if (km.isKeyguardLocked) return // SystemUI draws the lock screen pop-up from our notification
         val tm = ctx.getSystemService(TelephonyManager::class.java)
-        if (tm.callState != TelephonyManager.CALL_STATE_IDLE) { afterCall(ctx, thread, address, body); return }
+        if (tm.callState != TelephonyManager.CALL_STATE_IDLE) { afterCall(ctx, thread, address, body, code); return }
         if (mode == 2) return // lock screen only
-        start(ctx, thread, address, body)
+        start(ctx, thread, address, body, code)
     }
 
-    private fun afterCall(ctx: Context, thread: Long, address: String, body: String) {
+    private fun afterCall(ctx: Context, thread: Long, address: String, body: String, code: Pair<Long, Long>?) {
         if (waiting) return
         waiting = true
         val tm = ctx.getSystemService(TelephonyManager::class.java)
@@ -56,18 +56,19 @@ object PopupCoordinator {
             override fun onCallStateChanged(state: Int) {
                 if (state == TelephonyManager.CALL_STATE_IDLE) {
                     tm.unregisterTelephonyCallback(this); waiting = false
-                    Ui.main.postDelayed({ if (Prefs.popupMode(ctx) == 1) start(ctx, thread, address, body) }, 2500)
+                    Ui.main.postDelayed({ if (Prefs.popupMode(ctx) == 1) start(ctx, thread, address, body, code) }, 2500)
                 }
             }
         }
         try { tm.registerTelephonyCallback(ctx.mainExecutor, cb) } catch (e: Exception) { waiting = false }
     }
 
-    private fun start(ctx: Context, thread: Long, address: String, body: String) {
+    private fun start(ctx: Context, thread: Long, address: String, body: String, code: Pair<Long, Long>?) {
         Ui.main.post {
             ctx.startActivity(Intent(ctx, PopupActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or
                 Intent.FLAG_ACTIVITY_NO_ANIMATION or Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS or Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
-                .putExtra("thread_id", thread).putExtra("address", address).putExtra("body", body))
+                .putExtra("thread_id", thread).putExtra("address", address).putExtra("body", body)
+                .putExtra("code_id", code?.first ?: 0L).putExtra("code_date", code?.second ?: 0L))
         }
     }
 }
@@ -106,7 +107,16 @@ class PopupActivity : Activity() {
             startActivity(Notifier.openThread(this, thread, address)); finish()
         }
         val close = button(R.string.close, 0xFFF0F0F0.toInt(), MC.NAME) { finish() }
-        for (b in listOf(reply, open, close)) btns.addView(b, LinearLayout.LayoutParams(0, cpx(120f), 1f).apply { marginStart = cpx(8f); marginEnd = cpx(8f) })
+        // spec B 6.4: "copy" + code label, only for a message with a verification code
+        val codeId = intent.getLongExtra("code_id", 0); val codeDate = intent.getLongExtra("code_date", 0)
+        val copy = if (codeId > 0) button(R.string.copy_verification_code, 0xFFE9EEFA.toInt(), MC.PRESSED) {
+            Thread {
+                val c = org.smartiscan.mms.parse.ParseCache.get(this, codeId, codeDate)?.code
+                if (c != null) org.smartiscan.mms.parse.CodeClipboard.copy(this, c.label, c.value)
+                runOnUiThread { finish() }
+            }.start()
+        } else null
+        for (b in listOfNotNull(copy, reply, open, close)) btns.addView(b, LinearLayout.LayoutParams(0, cpx(120f), 1f).apply { marginStart = cpx(8f); marginEnd = cpx(8f) })
         panel.addView(btns)
         root.addView(panel, FrameLayout.LayoutParams(cpx(1027f), -2, Gravity.CENTER_HORIZONTAL or Gravity.CENTER_VERTICAL).apply { topMargin = cpx(200f) })
         setContentView(root)
