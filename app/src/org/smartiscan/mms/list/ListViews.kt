@@ -72,11 +72,13 @@ class TabGroup(ctx: Context, labels: List<CharSequence>, private val onSelect: (
 class SearchFake(ctx: Context, hint: CharSequence?) : FrameLayout(ctx) {
     init {
         setBackgroundColor(Color.WHITE)
+        // A11 search_bar_bg_fake already has the magnifier in the bitmap: draw ours only for the code fallback
+        val themed = ctx.mmsDrawable("search.bg_fake")
         val pill = FrameLayout(ctx).apply {
-            background = ctx.mmsDrawable("search.bg_fake") ?: org.smartiscan.mms.ui.round(0xFFF5F5F5.toInt(), ctx.cpxF(38f), ctx.cpx(2f), 0xFFE4E4E4.toInt())
+            background = themed ?: org.smartiscan.mms.ui.round(0xFFF5F5F5.toInt(), ctx.cpxF(38f), ctx.cpx(2f), 0xFFE4E4E4.toInt())
         }
         addView(pill, LayoutParams(-1, -1).apply { leftMargin = ctx.cpx(15f); rightMargin = ctx.cpx(15f); topMargin = ctx.cpx(22f); bottomMargin = ctx.cpx(22f) })
-        pill.addView(ImageView(ctx).apply { setImageDrawable(CGlyph(CGlyph.Kind.SEARCH, 0xFF8A8A8A.toInt())) },
+        if (themed == null) pill.addView(ImageView(ctx).apply { setImageDrawable(CGlyph(CGlyph.Kind.SEARCH, 0xFF8A8A8A.toInt())) },
             LayoutParams(ctx.cpx(48f), ctx.cpx(48f), Gravity.CENTER_VERTICAL).apply { leftMargin = ctx.cpx(25f) })
         if (hint != null) pill.addView(Ui.text(ctx, hint, 40f, MC.HINT), LayoutParams(-2, -2, Gravity.CENTER_VERTICAL).apply { leftMargin = ctx.cpx(90f) })
         isClickable = true
