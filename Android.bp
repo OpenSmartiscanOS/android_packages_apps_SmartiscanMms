@@ -1,0 +1,59 @@
+// P2.3: org.smartiscan.mms, a rewrite of A11 MmsSmartisan (conversation list, compose, conversation,
+// MMS, settings, card messages, intercept box). Holds ROLE_SMS; Telephony provider and TeleService stay
+// A16 native, so the A11 private columns live in the app's own database. Spec: docs/rebuild/mms-p23-*.md
+// in smartiscan_open. Replaces the LineageOS messaging app (overrides messaging); only installed when
+// SMARTISCAN_MMS is 1 (vendor/smartiscan).
+
+package {
+    default_applicable_licenses: ["Android-Apache-2.0"],
+}
+
+// MMS PDU encoding / decoding and the send / download helpers, copied from the LineageOS Messaging app
+// (packages/apps/Messaging src/android/support/v7/mms, Apache-2.0, user 2026-12-15: use the existing library).
+// Changes: androidx SimpleArrayMap -> android.util.ArrayMap, androidx NonNull removed, R import. See
+// mmslib/README.md. Public SDK only.
+android_library {
+    name: "SmartiscanMmsLib",
+    srcs: ["mmslib/src/**/*.java"],
+    resource_dirs: ["mmslib/res"],
+    manifest: "mmslib/AndroidManifest.xml",
+    sdk_version: "current",
+    min_sdk_version: "36",
+    static_libs: ["libphonenumber"],
+}
+
+android_app {
+    name: "SmartiscanMms",
+    srcs: ["app/src/**/*.kt"],
+    resource_dirs: ["app/res"],
+    manifest: "app/AndroidManifest.xml",
+    sdk_version: "system_current",
+    min_sdk_version: "36",
+    static_libs: [
+        "SmartiscanMmsLib",
+        "SmartiscanContactsCommon",
+    ],
+    libs: [
+        "org.smartiscan.ui.stubs.system",
+        "org.smartiscan.sdk.stubs.system",
+    ],
+    uses_libs: [
+        "org.smartiscan.ui",
+        "org.smartiscan.sdk",
+    ],
+    system_ext_specific: true,
+    privileged: true,
+    certificate: "platform",
+    overrides: ["messaging"],
+    required: ["privapp-permissions-org.smartiscan.mms.xml"],
+    optimize: {
+        enabled: false,
+    },
+}
+
+prebuilt_etc {
+    name: "privapp-permissions-org.smartiscan.mms.xml",
+    src: "privapp-permissions-org.smartiscan.mms.xml",
+    sub_dir: "permissions",
+    system_ext_specific: true,
+}

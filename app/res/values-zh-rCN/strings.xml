@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">短信</string>
+    <string name="channel_messages">短信</string>
+    <string name="recipient">收件人</string>
+    <string name="type_message">短信内容</string>
+    <string name="send">发送</string>
+</resources>

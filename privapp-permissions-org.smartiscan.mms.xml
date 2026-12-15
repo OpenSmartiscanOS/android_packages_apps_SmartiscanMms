@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Privileged permissions of org.smartiscan.mms (P2.3). -->
+<permissions>
+    <privapp-permissions package="org.smartiscan.mms">
+        <!-- intercept box: our CarrierMessagingService sees messages before the blocked-number drop -->
+        <permission name="android.permission.CARRIER_FILTER_SMS" />
+        <!-- new message pop-up while the screen is on -->
+        <permission name="android.permission.START_ACTIVITIES_FROM_BACKGROUND" />
+        <!-- service centre number, SIM messages -->
+        <permission name="android.permission.READ_PRIVILEGED_PHONE_STATE" />
+        <permission name="android.permission.MODIFY_PHONE_STATE" />
+        <permission name="android.permission.WRITE_SECURE_SETTINGS" />
+        <!-- scheduled messages (MmsSmartisan-04) -->
+        <permission name="android.permission.SCHEDULE_EXACT_ALARM" />
+    </privapp-permissions>
+</permissions>
