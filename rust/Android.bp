@@ -1,0 +1,53 @@
+// P2.3 stage 2b-1: Rust SMS recognition library for SmartiscanMms (spec docs/rebuild/mms-p23-spec-b-cards.md,
+// section 5). Only crates already in external/rust/android-crates-io are used.
+
+package {
+    default_applicable_licenses: ["Android-Apache-2.0"],
+}
+
+rust_defaults {
+    name: "smartiscan_smsparse_defaults",
+    edition: "2021",
+    lints: "vendor",
+    clippy_lints: "vendor",
+    rustlibs: [
+        "libaho_corasick",
+        "libregex",
+        "libserde_json",
+    ],
+}
+
+rust_library {
+    name: "libsmartiscan_smsparse",
+    crate_name: "smartiscan_smsparse",
+    defaults: ["smartiscan_smsparse_defaults"],
+    srcs: ["src/lib.rs"],
+    host_supported: true,
+    system_ext_specific: true,
+}
+
+rust_test_host {
+    name: "smartiscan_smsparse_test",
+    crate_name: "smartiscan_smsparse",
+    defaults: ["smartiscan_smsparse_defaults"],
+    srcs: ["src/lib.rs"],
+    test_options: {
+        unit_test: true,
+    },
+}
+
+// JNI shell for org.smartiscan.mms.parse.SmsParse; packaged into SmartiscanMms with jni_libs.
+rust_ffi_shared {
+    name: "libsmartiscan_smsparse_jni",
+    crate_name: "smartiscan_smsparse_jni",
+    edition: "2021",
+    lints: "vendor",
+    clippy_lints: "vendor",
+    srcs: ["jni/src/lib.rs"],
+    prefer_rlib: true,
+    rustlibs: [
+        "libjni",
+        "libsmartiscan_smsparse",
+    ],
+    system_ext_specific: true,
+}

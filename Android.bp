@@ -41,6 +41,7 @@ android_app {
         "org.smartiscan.ui",
         "org.smartiscan.sdk",
     ],
+    jni_libs: ["libsmartiscan_smsparse_jni"],
     system_ext_specific: true,
     privileged: true,
     certificate: "platform",
