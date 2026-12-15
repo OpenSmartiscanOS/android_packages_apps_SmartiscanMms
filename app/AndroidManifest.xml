@@ -16,6 +16,9 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.READ_PHONE_NUMBERS" />
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.READ_BLOCKED_NUMBERS" />
@@ -48,12 +51,22 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.APP_MESSAGING" />
             </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="vnd.android-dir/mms-sms" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="org.smartiscan.action.SEARCH" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
         </activity>
 
         <!-- A11 ComposeMessageActivity (MmsSmartisan-02): new message and conversation -->
         <activity
             android:name=".compose.ComposeActivity"
             android:exported="true"
+            android:launchMode="singleTop"
             android:screenOrientation="portrait"
             android:windowSoftInputMode="adjustResize|stateHidden"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|uiMode|keyboardHidden">
@@ -80,7 +93,38 @@
                 <data android:scheme="sms" />
                 <data android:scheme="smsto" />
             </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="vnd.android-dir/mms-sms" />
+            </intent-filter>
         </activity>
+
+        <activity android:name=".settings.SettingsActivity" android:exported="true" android:screenOrientation="portrait">
+            <intent-filter>
+                <action android:name="org.smartiscan.mms.action.SETTINGS" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+        <activity android:name=".settings.NotifyDetailActivity" android:exported="false" android:screenOrientation="portrait" />
+        <activity android:name=".settings.PopupModeActivity" android:exported="false" android:screenOrientation="portrait" />
+        <activity android:name=".sim.QuickReplyActivity" android:exported="false" android:screenOrientation="portrait" />
+        <activity android:name=".sim.SlideshowActivity" android:exported="false" android:screenOrientation="portrait" />
+        <activity android:name=".sim.GroupDeliveryReportActivity" android:exported="false" android:screenOrientation="portrait" />
+        <activity android:name=".sim.SimMessagesActivity" android:exported="true" android:screenOrientation="portrait">
+            <intent-filter>
+                <action android:name="org.smartiscan.mms.action.MANAGE_SIM" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+        <activity android:name=".popup.PopupActivity" android:exported="false" android:theme="@style/MmsTranslucent"
+            android:launchMode="singleInstance" android:taskAffinity="org.smartiscan.mms.popup" android:excludeFromRecents="true"
+            android:screenOrientation="portrait" />
+        <activity android:name=".popup.ClassZeroActivity" android:exported="false" android:theme="@style/MmsTranslucent"
+            android:launchMode="singleInstance" android:taskAffinity="org.smartiscan.mms.classzero" android:excludeFromRecents="true"
+            android:screenOrientation="portrait" />
+        <activity android:name=".popup.ConfirmRateLimitActivity" android:exported="false" android:theme="@style/MmsTranslucent"
+            android:excludeFromRecents="true" android:screenOrientation="portrait" />
 
         <!-- ROLE_SMS required components -->
         <receiver
@@ -113,8 +157,25 @@
                 <data android:scheme="mmsto" />
             </intent-filter>
         </service>
-        <receiver
-            android:name=".transaction.SmsSentReceiver"
-            android:exported="false" />
+        <receiver android:name=".transaction.SmsSentReceiver" android:exported="false" />
+        <receiver android:name=".transaction.StatusReceiver" android:exported="false" />
+        <receiver android:name=".transaction.MmsSentReceiver" android:exported="false" />
+        <receiver android:name=".transaction.MmsDownloadedReceiver" android:exported="false" />
+        <receiver android:name=".transaction.NotificationActionReceiver" android:exported="false" />
+        <receiver android:name=".transaction.ScheduledReceiver" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+        <receiver android:name=".transaction.SimFullReceiver" android:exported="true" android:permission="android.permission.BROADCAST_SMS">
+            <intent-filter><action android:name="android.provider.Telephony.SIM_FULL" /></intent-filter>
+        </receiver>
+        <receiver android:name=".transaction.SmsRejectedReceiver" android:exported="true" android:permission="android.permission.BROADCAST_SMS">
+            <intent-filter><action android:name="android.provider.Telephony.SMS_REJECTED" /></intent-filter>
+        </receiver>
+        <provider android:name=".transaction.MmsFileProvider" android:authorities="org.smartiscan.mms.files"
+            android:exported="false" android:grantUriPermissions="true" />
     </application>
 </manifest>

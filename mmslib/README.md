@@ -13,3 +13,9 @@ Local changes, all mechanical:
 
 Not copied: `com.android.messaging.mmslib` (persistence tied to the Messaging app); the app writes
 `Telephony.Mms` itself.
+
+Added in P2.3 stage 2a (compile need, the library had no PDU encoder): `pdu/PduComposer.java` copied from the same
+Messaging app (`src/com/android/messaging/mmslib/pdu/PduComposer.java`, package renamed to
+`android.support.v7.mms.pdu`, `androidx.collection.SimpleArrayMap` -> `android.util.ArrayMap`, imports of the
+same-package classes dropped). Used by org.smartiscan.mms to write the m-send-req that
+`SmsManager.sendMultimediaMessage` sends.
